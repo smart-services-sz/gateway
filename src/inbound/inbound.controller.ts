@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -9,7 +10,10 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { CreateInboundMessageDto } from './dto/create-inbound-message.dto';
+import {
+  ChannelType,
+  CreateInboundMessageDto,
+} from './dto/create-inbound-message.dto';
 import { InboundService } from './inbound.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -20,17 +24,29 @@ export class InboundController {
   constructor(private readonly inboundService: InboundService) {}
 
   // POST /api/inbound/messages
-  // Punto de entrada HTTP para mensajes de cualquier canal.
+  // WhatsApp tiene su propio webhook con validación de firma.
   // Responde con 202 Accepted: el mensaje fue recibido y encolado, pero aún no procesado por IA.
   @Public()
   @Post('messages')
   @HttpCode(HttpStatus.ACCEPTED)
-  @ApiOperation({ summary: 'Recibe mensajes inbound desde distintos canales' })
+  @ApiOperation({
+    summary: 'Recibe mensajes inbound de canales distintos de WhatsApp',
+  })
   @ApiResponse({
     status: HttpStatus.ACCEPTED,
     description: 'Mensaje aceptado y validado por gateway',
   })
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'WhatsApp solo se acepta mediante el webhook firmado de Meta',
+  })
   receiveMessage(@Body() payload: CreateInboundMessageDto) {
+    if (payload.channel === ChannelType.WHATSAPP) {
+      throw new ForbiddenException(
+        'Los mensajes de WhatsApp solo se aceptan mediante el webhook firmado de Meta',
+      );
+    }
+
     return this.inboundService.receiveMessage(payload);
   }
 

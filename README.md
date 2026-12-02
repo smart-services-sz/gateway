@@ -58,10 +58,12 @@ META_WHATSAPP_RESPONSE_MAX_ACCUMULATION_MS=8000
 ### Entrada (Inbound)
 
 1. Meta envía webhook a `POST /api/webhooks/meta/whatsapp`
-2. Se valida firma `X-Hub-Signature-256`
+2. Se valida la firma `X-Hub-Signature-256` con `META_WHATSAPP_APP_SECRET` (o `META_APP_SECRET`). Sin un secreto configurado, el webhook rechaza el mensaje.
 3. Se extrae el mensaje de texto del payload de Meta
 4. Se bufferiza en Redis con debounce (2.5s por defecto)
 5. Al vencer el debounce, se envía a ms-ai como payload consolidado
+
+`POST /api/inbound/messages` no acepta el canal `whatsapp`. Esto evita que un mensaje sin firma use el número de otra persona como identidad del canal.
 
 ### Salida (Outbound)
 
