@@ -57,6 +57,8 @@ export type AiInboundPayload = {
 
 @Injectable()
 export class InboundService implements OnModuleDestroy {
+  static readonly AI_ERROR_FALLBACK_MESSAGE =
+    'Tuvimos un problema procesando tu mensaje. Por favor, volve a enviarlo en unos minutos.';
   private readonly logger = new Logger(InboundService.name);
   private readonly keyPrefix = 'gateway:inbound'; // Prefijo de todas las claves Redis de este servicio.
   private readonly contextTtlSeconds: number; // TTL para contexto y buffer de mensajes (default: 24h).
@@ -211,6 +213,7 @@ export class InboundService implements OnModuleDestroy {
       .exec();
 
     let dispatchStatus: 'success' | 'error' = 'success';
+    let channelResponse: unknown;
 
     try {
       // Envía el lote a ms-ai y espera la respuesta (timeout: 10s).
@@ -238,7 +241,7 @@ export class InboundService implements OnModuleDestroy {
         `[${aiPayload.correlationId}] Respuesta de ms-ai recibida | status=${this.extractStatus(response) || 'n/a'}`,
       );
 
-      await this.emitChannelResponse(aiPayload, response);
+      channelResponse = response;
     } catch (error: unknown) {
       dispatchStatus = 'error';
       const message = this.stringifyError(error);
@@ -258,7 +261,21 @@ export class InboundService implements OnModuleDestroy {
       );
 
       this.logger.error(
-        `[${aiPayload.correlationId}] Error al enviar a ms-ai | error=${error instanceof Error ? error.name : 'UnknownError'}`,
+        `[${aiPayload.correlationId}] Error al enviar a ms-ai | error=${this.describeDispatchError(error, message)}`,
+      );
+
+      // El ciudadano siempre recibe respuesta, aunque ms-ai falle o no conteste a tiempo.
+      channelResponse = {
+        status: 'ms_ai_error',
+        assistantMessage: InboundService.AI_ERROR_FALLBACK_MESSAGE,
+      };
+    }
+
+    try {
+      await this.emitChannelResponse(aiPayload, channelResponse);
+    } catch (error: unknown) {
+      this.logger.error(
+        `[${aiPayload.correlationId}] Error al emitir respuesta al canal | channel=${aiPayload.channel} | error=${this.describeDispatchError(error, this.stringifyError(error))}`,
       );
     }
 
@@ -271,6 +288,12 @@ export class InboundService implements OnModuleDestroy {
         `[${aiPayload.correlationId}] Lote consolidado con error en ms-ai | channel=${aiPayload.channel} | mensajes=${messages.length}`,
       );
     }
+  }
+
+  // Errores RPC de NATS llegan como objetos planos ({ status, message }), no como Error.
+  private describeDispatchError(error: unknown, message: string): string {
+    const name = error instanceof Error ? error.name : 'RpcError';
+    return `${name} | message=${message.slice(0, 200)}`;
   }
 
   private stringifyError(error: unknown): string {
